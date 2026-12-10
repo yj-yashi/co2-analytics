@@ -33,8 +33,9 @@ def backtest_table():
     return core.backtest(df, TOP15, horizon=5)
 
 
-@st.cache_resource
 def sql_con():
+    # A fresh in-memory connection per rerun: loading 17K rows takes well under a
+    # second, and it avoids sharing one SQLite connection across Streamlit threads.
     return sql.connect(df)
 
 
