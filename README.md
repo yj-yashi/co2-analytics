@@ -2,6 +2,8 @@
 
 An interactive analysis of 75 years of national CO2 emissions, built with pandas and Streamlit. It answers four questions: who emits the most, which countries have cut emissions while their economies grew, what a country's emissions are made of, and where the current trend leads.
 
+**Live demo: [co2-analytics-yj.streamlit.app](https://co2-analytics-yj.streamlit.app)**
+
 **Data:** [Our World in Data CO2 dataset](https://github.com/owid/co2-data) (CC BY 4.0), trimmed to 1950 onward, countries plus the world total. 17,024 rows.
 
 ## Findings (2022 GDP data, 2025 emissions data)
