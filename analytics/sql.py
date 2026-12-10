@@ -6,6 +6,7 @@ implementations keep each other honest.
 from __future__ import annotations
 
 import sqlite3
+import threading
 
 import pandas as pd
 
@@ -46,14 +47,21 @@ QUERIES = {"Top emitters": TOP_EMITTERS, "Decoupling": DECOUPLING,
            "Fuel mix by decade": FUEL_SHARE_BY_DECADE}
 
 
+# Streamlit runs each session's script in its own thread but shares cached
+# objects, so the connection must be usable across threads. SQLite then needs
+# access serialised, which this lock does.
+_LOCK = threading.Lock()
+
+
 def connect(df: pd.DataFrame) -> sqlite3.Connection:
-    con = sqlite3.connect(":memory:")
+    con = sqlite3.connect(":memory:", check_same_thread=False)
     df.to_sql("co2", con, index=False)
     return con
 
 
 def run(con: sqlite3.Connection, sql: str, **params) -> pd.DataFrame:
-    return pd.read_sql_query(sql, con, params=params)
+    with _LOCK:
+        return pd.read_sql_query(sql, con, params=params)
 
 
 def run_readonly(con: sqlite3.Connection, sql: str, limit: int = 500) -> pd.DataFrame:
@@ -61,5 +69,6 @@ def run_readonly(con: sqlite3.Connection, sql: str, limit: int = 500) -> pd.Data
     s = sql.strip().rstrip(";")
     if ";" in s or not s.lower().startswith(("select", "with")):
         raise ValueError("only a single SELECT query is allowed")
-    con.execute("PRAGMA query_only = ON")
-    return pd.read_sql_query(f"SELECT * FROM ({s}) LIMIT {int(limit)}", con)
+    with _LOCK:
+        con.execute("PRAGMA query_only = ON")
+        return pd.read_sql_query(f"SELECT * FROM ({s}) LIMIT {int(limit)}", con)

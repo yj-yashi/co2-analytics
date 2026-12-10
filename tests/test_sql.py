@@ -43,3 +43,22 @@ def test_readonly_box_rejects_writes(con, bad):
 def test_readonly_box_runs_select(con):
     r = sql.run_readonly(con, "SELECT country, MAX(co2) AS peak FROM co2 GROUP BY country", limit=5)
     assert len(r) == 5
+
+
+def test_connection_usable_from_another_thread(df):
+    # Regression: Streamlit shares a cached connection across session threads.
+    import threading
+    con = sql.connect(df)  # created in this thread
+    out, errs = [], []
+
+    def work():
+        try:
+            out.append(sql.run(con, sql.TOP_EMITTERS, year=2022, n=3))
+            out.append(sql.run_readonly(con, "SELECT 1 AS x"))
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+
+    ts = [threading.Thread(target=work) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs and len(out) == 8
