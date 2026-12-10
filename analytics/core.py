@@ -86,3 +86,117 @@ def latest_year(df: pd.DataFrame, *cols: str, min_countries: int = 100) -> int:
     d = countries_only(df).dropna(subset=list(cols))
     counts = d.groupby("year").size()
     return int(counts[counts >= min_countries].index.max())
+
+
+# ---------------------------------------------------------------------------
+# Forecast models and backtesting
+# ---------------------------------------------------------------------------
+ENERGY = Path(__file__).resolve().parent.parent / "data" / "energy_1950_latest.csv"
+
+
+def _series(df: pd.DataFrame, country: str) -> pd.Series:
+    d = df[df.country == country].dropna(subset=["co2"])
+    return pd.Series(d.co2.to_numpy(float), index=d.year.to_numpy(int))
+
+
+def _predict(model: str, y: pd.Series, h: int) -> np.ndarray:
+    """Point forecast h steps ahead from series y (indexed by year)."""
+    if model == "naive":
+        return np.repeat(y.iloc[-1], h)
+    if model == "linear":
+        tail = y.tail(15)
+        slope, icpt = np.polyfit(tail.index.to_numpy(float), tail.to_numpy(float), 1)
+        yrs = np.arange(y.index[-1] + 1, y.index[-1] + 1 + h)
+        return slope * yrs + icpt
+    if model == "arima":
+        import warnings
+
+        from statsmodels.tsa.arima.model import ARIMA
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fit = ARIMA(y.tail(40).to_numpy(float), order=(1, 1, 1), trend="t").fit()
+        return np.asarray(fit.forecast(h))
+    raise ValueError(f"unknown model {model!r}")
+
+
+MODELS = ("naive", "linear", "arima")
+
+
+def backtest(df: pd.DataFrame, countries: list[str], horizon: int = 5,
+             origins: range = range(2005, 2019)) -> pd.DataFrame:
+    """Rolling-origin backtest. For every origin year, fit on data up to the
+    origin and compare the forecast with what actually happened `horizon` years
+    later. Returns mean absolute percentage error per model."""
+    rows = []
+    for c in countries:
+        y = _series(df, c)
+        for o in origins:
+            train = y[y.index <= o]
+            actual = y[y.index == o + horizon]
+            if len(train) < 20 or actual.empty:
+                continue
+            for m in MODELS:
+                pred = _predict(m, train, horizon)[-1]
+                rows.append({"country": c, "origin": o, "model": m,
+                             "ape": abs(pred - actual.iloc[0]) / actual.iloc[0] * 100})
+    r = pd.DataFrame(rows)
+    out = r.groupby("model").ape.agg(mape="mean", median_ape="median", n="count").round(2)
+    return out.loc[list(MODELS)].reset_index()
+
+
+def forecast_arima(df: pd.DataFrame, country: str, horizon_year: int) -> pd.DataFrame:
+    """ARIMA(1,1,1) with drift; 95% interval from the model."""
+    import warnings
+
+    from statsmodels.tsa.arima.model import ARIMA
+    y = _series(df, country)
+    if len(y) < 20:
+        raise ValueError("not enough data to fit ARIMA")
+    h = horizon_year - int(y.index[-1])
+    if h < 1:
+        raise ValueError("horizon must be after the last observation")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fit = ARIMA(y.tail(40).to_numpy(float), order=(1, 1, 1), trend="t").fit()
+    f = fit.get_forecast(h)
+    ci = f.conf_int(alpha=0.05)
+    return pd.DataFrame({"year": np.arange(int(y.index[-1]) + 1, horizon_year + 1),
+                         "forecast": np.asarray(f.predicted_mean),
+                         "lower": np.maximum(ci[:, 0], 0), "upper": ci[:, 1]})
+
+
+# ---------------------------------------------------------------------------
+# Energy data join: does a cleaner grid explain decoupling?
+# ---------------------------------------------------------------------------
+def load_energy(path: Path | str = ENERGY) -> pd.DataFrame:
+    return pd.read_csv(path)
+
+
+def renewables_vs_emissions(co2: pd.DataFrame, energy: pd.DataFrame, end_year: int,
+                            window: int = 10, min_pop: float = 5e6) -> pd.DataFrame:
+    """One row per country: change in renewable share of electricity (percentage
+    points) against % change in CO2 and GDP over the window."""
+    a, b = end_year - window, end_year
+    c = countries_only(co2)
+    c = c[(c.population >= min_pop) & c.year.isin([a, b])]
+    p = c.pivot(index="country", columns="year", values=["co2", "gdp"]).dropna()
+    e = energy[energy.year.isin([a, b])].pivot(index="country", columns="year",
+                                               values="renewables_share_elec")
+    e = e.reindex(p.index).dropna()
+    p = p.loc[e.index]
+    out = pd.DataFrame({
+        "co2_change_pct": (p[("co2", b)] / p[("co2", a)] - 1) * 100,
+        "gdp_change_pct": (p[("gdp", b)] / p[("gdp", a)] - 1) * 100,
+        "renewables_change_pp": e[b] - e[a]})
+    out["decoupled"] = (out.co2_change_pct < 0) & (out.gdp_change_pct > 0)
+    return out.round(2).reset_index()
+
+
+def renewables_test(df: pd.DataFrame) -> dict:
+    """Spearman correlation plus a median comparison of decouplers vs the rest."""
+    rho = df.renewables_change_pp.corr(df.co2_change_pct, method="spearman")
+    g = df.groupby("decoupled").renewables_change_pp.median()
+    return {"n": int(len(df)), "spearman_rho": round(float(rho), 3),
+            "median_pp_decoupled": float(g.get(True, np.nan)),
+            "median_pp_not_decoupled": float(g.get(False, np.nan)),
+            "n_decoupled": int(df.decoupled.sum())}

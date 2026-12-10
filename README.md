@@ -6,11 +6,16 @@ An interactive analysis of 75 years of national CO2 emissions, built with pandas
 
 **Data:** [Our World in Data CO2 dataset](https://github.com/owid/co2-data) (CC BY 4.0), trimmed to 1950 onward, countries plus the world total. 17,024 rows.
 
-## Findings (2022 GDP data, 2025 emissions data)
+## Findings (full write-up in [FINDINGS.md](FINDINGS.md))
 
-- **Three economies produce over half of the CO2 from countries**: China (32.9% of the 2025 total), the United States (13.3%) and India (8.5%). Per person, the US emits 14.5 t, China 8.8 t and India 2.2 t.
-- **36 countries with over 5M people cut CO2 while GDP grew over 2012 to 2022.** The largest cuts were Greece (-37%), the UK (-36%), Finland (-29%) and Denmark (-26%). The UK's GDP rose 16% in the same period. Large economies such as the US (-4.9% CO2, +23% GDP) and Germany (-17.8%, +12.3%) are in the group too.
-- **India's CO2 is 67% coal**, and a plain 15-year linear trend puts it near 3,660 Mt by 2030 (95% band roughly 3,460 to 3,850), against 3,203 Mt in 2025. That is a baseline, not a forecast of policy.
+- **Three economies produce over half of national emissions:** China (32.9% of the 2025 total), the United States (13.3%) and India (8.5%). Per person, the US emits 14.5 t, China 8.8 t and India 2.2 t.
+- **36 of 114 countries with over 5M people cut CO2 while GDP grew over 2012 to 2022.** The count moves with the window (26 to 43 in the variants I tried), so it is reported as roughly a quarter to a third.
+- **Countries that added more renewable electricity cut CO2 more:** Spearman correlation of -0.44 across 114 countries. It is a correlation, not proof of cause.
+- **Forecasts are modest:** in a backtest of 210 five-year-ahead forecasts per model, ARIMA, linear trend and naive all miss by about 7 to 11%, and ARIMA is only slightly ahead on average.
+
+## What is in the dashboard
+
+Six tabs: top emitters, decoupling, country profile, forecast (ARIMA or linear, with the backtest table), renewables (the hypothesis test) and SQL (the same analyses as SQLite queries, plus a read-only box for your own).
 
 ## Run it
 
@@ -26,7 +31,9 @@ streamlit run app.py
 - `latest_year()` picks the newest year where GDP and CO2 are both populated, because the newest emissions year has no GDP yet. Using the raw max year would silently return empty results.
 - Decoupling means absolute decoupling: CO2 down and GDP up over the same window, for countries above a population floor so tiny states do not dominate.
 - The forecast is a least-squares line over the last 15 years with a residual-based band. It is labelled as a baseline in the app.
-- Tests cover the analysis functions, including a synthetic line for the forecast, plus a headless run of the whole Streamlit app.
+- Tests (25) cover the analysis functions, a no-peeking check for the backtest, SQL-versus-pandas parity for each query, the read-only SQL guard, and a headless run of the whole Streamlit app.
+- `scripts/refresh_data.py` rebuilds both trimmed CSVs from the Our World in Data sources. A monthly GitHub Action runs it, runs the tests on the new data, and only commits if they pass.
+- The SQL layer (`analytics/sql.py`) uses the standard-library `sqlite3`, and each query is tested against its pandas twin.
 
 ## Deploy (free)
 
